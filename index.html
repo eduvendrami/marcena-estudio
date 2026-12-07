@@ -252,7 +252,19 @@ const FRS = [
   { k: 'par', n: 'Par de portas', s: 'abrem para os lados' }, { k: 'portaE', n: 'Porta', s: 'dobradiça à esquerda' },
   { k: 'portaD', n: 'Porta', s: 'dobradiça à direita' }, { k: 'nada', n: 'Sem frente', s: 'vão aberto' }
 ];
-const ABS = [{ k: 'porta', n: 'Porta', s: '800 × 2100' }, { k: 'janela', n: 'Janela', s: '1200 × 1000' }];
+/* objetos do cômodo (só para enriquecer a cena; não entram no plano de corte nem no orçamento) */
+const OBJ = {
+  cama2: { n: 'Cama de casal', s: '1380 × 1880' }, cama1: { n: 'Cama de solteiro', s: '880 × 1880' },
+  tv: { n: 'Televisão', s: '55" · 1230 × 710' }, ar: { n: 'Ar-condicionado', s: 'split · 800 × 290' },
+  cadeira: { n: 'Cadeira de escritório', s: '620 × 620' }
+};
+// colchões padrão do mercado brasileiro (largura × comprimento, mm)
+const TAM_CAMA = { cama2: [['casal', 'Casal (138 × 188)', 1380, 1880], ['queen', 'Queen (158 × 198)', 1580, 1980], ['king', 'King (193 × 203)', 1930, 2030]],
+  cama1: [['solteiro', 'Solteiro (88 × 188)', 880, 1880], ['solteirao', 'Solteirão (96 × 203)', 960, 2030], ['viuva', 'Viúva (128 × 188)', 1280, 1880]] };
+const ehCama = a => a.tipo === 'cama1' || a.tipo === 'cama2';
+const nomeAb = a => a.tipo === 'porta' ? 'Porta' : a.tipo === 'janela' ? 'Janela' : OBJ[a.tipo].n;
+const caixaAb = a => ({ x0: 0, x1: a.L, y0: 0, y1: ehCama(a) ? Math.max(a.A, a.cab || 0) : a.A, z0: a.d || 0, z1: (a.d || 0) + (a.P ?? 40) + (ehCama(a) ? 50 : 0) });
+const ABS = [{ k: 'porta', n: 'Porta', s: '800 × 2100' }, { k: 'janela', n: 'Janela', s: '1200 × 1000' }].concat(Object.entries(OBJ).map(([k, o]) => ({ k, n: o.n, s: o.s })));
 
 /* ---------- geometria de um módulo (mm, coordenadas locais) ---------- */
 /* Base de todo móvel de chão (não aéreo), altura = rodapé: recuo de 25 na frente, 30 atrás e 10 de cada lado.
@@ -477,7 +489,14 @@ function caixasMesa(m) {
   const e = m.esp, L = m.L, A = m.A, P = m.P, out = [], r = m.rod || 0;
   const B = (k, nome, x0, x1, y0, y1, z0, z1, x = {}) => out.push({ k, nome, x0, x1, y0, y1, z0, z1, ...x });
   const tt = m.eng !== false ? 2 * e : e, yT = A - tt; // yT: face de baixo do tampo
-  B('fr', 'Tampo da mesa', 0, L, A - e, A, 0, P, { peca: 1 });
+  /* pontas vistas (sem parede nem móvel encostado): o tampo leva fita nelas e o pé de painel ali é engrossado */
+  const livre = tamps(m).livre, F = 0.8, fitas = [];
+  const fitaTampo = L + (livre.E ? P : 0) + (livre.D ? P : 0);
+  B('fr', 'Tampo da mesa', 0, L, A - e, A, 0, P, { peca: 1, fita: fitaTampo, fitaL: tt });
+  // fita de borda no 3D: cobre a chapa e o engrosso juntos (a junção não aparece)
+  fitas.push([livre.E ? -F : 0, livre.D ? L + F : L, yT, A, P, P + F]);
+  if (livre.E) fitas.push([-F, 0, yT, A, 0, P]);
+  if (livre.D) fitas.push([L, L + F, yT, A, 0, P]);
   if (m.eng !== false) { const f = 100;
     B('fr', 'Engrosso do tampo', 0, L, yT, A - e, P - f, P, { peca: 1 }); B('fr', 'Engrosso do tampo', 0, L, yT, A - e, 0, f, { peca: 1 });
     B('fr', 'Engrosso do tampo', 0, f, yT, A - e, f, P - f, { peca: 1 }); B('fr', 'Engrosso do tampo', L - f, L, yT, A - e, f, P - f, { peca: 1 }); }
@@ -488,7 +507,13 @@ function caixasMesa(m) {
   ['E', 'D'].forEach(k => {
     if (g && g.lado === k) { if (k === 'E') a0 = gx1; else a1 = gx0; return; }
     const md = (m.pe || {})[k] || 'painel';
-    if (md === 'painel') { const x = k === 'E' ? 0 : L - e; B('fr', 'Pé da mesa', x, x + e, 0, yT, 0, P, { peca: 1 }); if (k === 'E') a0 = e; else a1 = L - e; }
+    if (md === 'painel') {
+      const eng = livre[k], w = eng ? 2 * e : e, x = k === 'E' ? 0 : L - e, xi = k === 'E' ? e : L - 2 * e; // ponta vista: pé engrossado (chapa + tiras por dentro)
+      B('fr', 'Pé da mesa', x, x + e, 0, yT, 0, P, { peca: 1, fita: eng ? yT : 0, fitaL: w });
+      if (eng) { B('fr', 'Engrosso do pé', xi, xi + e, 0, yT, P - 120, P, { peca: 1 }); B('fr', 'Engrosso do pé', xi, xi + e, 0, yT, 0, 60, { peca: 1 });
+        fitas.push([k === 'E' ? 0 : L - w, k === 'E' ? w : L, 0, yT, P, P + F]); }
+      if (k === 'E') a0 = w; else a1 = L - w;
+    }
     else { const x = k === 'E' ? 0 : L - e; B('cx', 'Sarrafo de apoio (na parede)', x, x + e, yT - 50, yT, 20, P - 40, { peca: 1 }); if (k === 'E') a0 = e; else a1 = L - e; }
   });
   if (a1 - a0 > 100) B('cx', 'Travessa de trás', a0, a1, yT - 150, yT, 20, 20 + e, { peca: 1 });
@@ -511,6 +536,7 @@ function caixasMesa(m) {
     }
   }
   if ((m.painel || 0) > 0) B('fr', 'Painel de parede', 0, L, A, A + m.painel, 0, e, { peca: 1 });
+  fitas.forEach(f => B('fr', 'Fita de borda', ...f));
   extrasDe(m, B);
   return out;
 }
@@ -923,14 +949,90 @@ function montarMod(m) {
     if (bb) { const vm = addCaixa(inner, { x0: bb.x0, x1: bb.x1, y0: bb.y0, y1: bb.y1, z0: bb.z0 ?? 2, z1: bb.z1 ?? (m.P + (abertas ? 0 : m.esp + 4)) }, matSelV, false); vm.renderOrder = 5; }
   }
 }
+/* objetos do cômodo: camas, TV, ar-condicionado e cadeira. Formas simples e macias (quinas bem arredondadas, sem contorno),
+   no referencial da parede: x ao longo dela, z saindo da parede para dentro do cômodo */
+const matObj = new Map();
+function mo(cor, r = 0.85, met = 0, env = 0.35) { const k = [cor, r, met, env].join('|'); if (!matObj.has(k)) matObj.set(k, new THREE.MeshStandardMaterial({ color: cor, roughness: r, metalness: met, envMapIntensity: env })); return matObj.get(k); }
+function montarObjeto(a) {
+  const g = grupoParede(a.parede), inner = new THREE.Group(); inner.position.set(a.s, a.y, a.d || 0); g.add(inner); root.add(g);
+  const list = [];
+  const bx = (x0, x1, y0, y1, z0, z1, mt, rad = 0, par = inner) => {
+    const w = Math.max(0.5, x1 - x0), h = Math.max(0.5, y1 - y0), d = Math.max(0.5, z1 - z0), r = Math.min(rad, Math.min(w, h, d) / 2 - 0.1);
+    const m = new THREE.Mesh(r > 0.5 ? new RoundedBoxGeometry(w, h, d, 3, r) : boxGeo, mt);
+    if (!(r > 0.5)) m.scale.set(w, h, d);
+    m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); m.castShadow = m.receiveShadow = true; par.add(m); list.push(m); return m;
+  };
+  const { L, A } = a, P = a.P;
+  if (ehCama(a)) {
+    const z0 = 50, z1 = 50 + P, cab = Math.max(a.cab || 0, A), baseT = Math.max(120, A - 260);
+    bx(-20, L + 20, 0, cab, 0, 50, mo(0x7b6b5c, 0.92), 14);                                  // cabeceira estofada
+    [[20, 90], [L - 90, L - 20]].forEach(([x0, x1]) => [[z0 + 20, z0 + 90], [z1 - 90, z1 - 20]].forEach(([q0, q1]) => bx(x0, x1, 0, 70, q0, q1, mo(0x2e2a26, 0.6)))); // pés
+    bx(0, L, 70, baseT, z0, z1, mo(0x5e5853, 0.95), 12);                                       // box
+    bx(4, L - 4, baseT, A, z0 + 4, z1 - 4, mo(0xeeebe4, 0.95), 45);                            // colchão
+    const zd = z0 + Math.min(620, P * 0.33);
+    bx(-18, L + 18, baseT + 70, A + 28, zd, z1 + 18, mo(0x9aaab8, 0.97), 34);                  // edredom
+    bx(-20, L + 20, A + 6, A + 48, zd - 6, zd + 200, mo(0xf3f0ea, 0.95), 20);                  // dobra do lençol
+    const n = L >= 1100 ? 2 : 1, gap = 40, pw = n === 2 ? (L - 3 * gap) / 2 : Math.min(700, L - 2 * gap);
+    for (let i = 0; i < n; i++) { const x0 = n === 2 ? gap + i * (pw + gap) : (L - pw) / 2; bx(x0, x0 + pw, A - 10, A + 130, z0 + 50, z0 + 50 + Math.min(420, zd - z0 - 80), mo(0xf7f5f0, 0.97), 55); }
+  } else if (a.tipo === 'tv') {
+    bx(0, L, 0, A, 0, P, mo(0x18191b, 0.45, 0.2, 0.6), 4);                                     // corpo e moldura
+    bx(10, L - 10, 24, A - 10, P - 2, P + 0.8, mo(0x07090c, 0.12, 0.35, 1.3));                 // tela
+  } else if (a.tipo === 'ar') {
+    bx(0, L, 0, A, 0, P, mo(0xf4f4f1, 0.38, 0, 0.5), 30);                                      // corpo
+    bx(30, L - 30, 6, 24, 30, P - 30, mo(0x3a3c3e, 0.8));                                      // saída de ar
+    bx(26, L - 26, 14, 46, P - 75, P + 2, mo(0xe2e2df, 0.45, 0, 0.5), 8);                      // aleta
+    bx(L - 150, L - 70, A - 70, A - 52, P - 6, P + 1.5, mo(0x2b2d30, 0.3));                    // visor
+  } else if (a.tipo === 'cadeira') {
+    const cx = L / 2, cz = P / 2, R = Math.min(L, P) / 2 - 30, preto = mo(0x1f2124, 0.55, 0.3, 0.6), tecido = mo(0x2f3338, 0.96);
+    for (let i = 0; i < 5; i++) {                                                               // base estrela com rodízios
+      const t = i * Math.PI * 2 / 5 + Math.PI / 2, m = bx(-R / 2, R / 2, 55, 85, -20, 20, preto);
+      m.position.set(cx + Math.cos(t) * R / 2, 70, cz + Math.sin(t) * R / 2); m.rotation.y = -t;
+      const rd = new THREE.Mesh(new THREE.SphereGeometry(28, 14, 10), preto); rd.position.set(cx + Math.cos(t) * R, 28, cz + Math.sin(t) * R); rd.castShadow = true; inner.add(rd); list.push(rd);
+    }
+    const ys = A * 0.43, sw = Math.min(L - 80, 520) / 2;
+    const pist = new THREE.Mesh(new THREE.CylinderGeometry(24, 30, ys - 140, 18), mo(0x9a9ea3, 0.3, 0.8, 1)); pist.position.set(cx, 85 + (ys - 140) / 2, cz); pist.castShadow = true; inner.add(pist); list.push(pist);
+    bx(cx - 120, cx + 120, ys - 60, ys - 30, cz - 120, cz + 120, preto);                       // mecanismo
+    bx(cx - sw, cx + sw, ys - 30, ys + 45, cz - 240, cz + 230, tecido, 32);                    // assento
+    const zb = Math.min(P - 40, cz + 270);
+    bx(cx - 30, cx + 30, ys - 40, A * 0.62, zb - 30, zb - 10, preto);                          // haste do encosto
+    bx(cx - sw + 15, cx + sw - 15, A * 0.53, A, zb - 50, zb + 10, tecido, 30);                 // encosto
+    [cx - sw - 10, cx + sw - 30].forEach(x0 => { bx(x0 + 10, x0 + 30, ys + 20, A * 0.64, cz - 20, cz + 20, preto); bx(x0, x0 + 40, A * 0.64, A * 0.665, cz - 150, cz + 110, preto, 10); }); // braços
+  }
+  list.forEach(m => { m.userData = { ab: a.id }; pickables.push(m); });
+  if (!apresentando && sel && sel.t === 'ab' && sel.id === a.id) g.updateMatrixWorld(true), root.add(new THREE.Box3Helper(new THREE.Box3().setFromObject(inner), 0x2f7cff));
+}
 function montarAbertura(a) {
+  if (OBJ[a.tipo]) return montarObjeto(a);
   const g = grupoParede(a.parede), inner = new THREE.Group(); inner.position.set(a.s, a.y, 0); g.add(inner); root.add(g);
-  const moldura = new THREE.MeshStandardMaterial({ color: a.tipo === 'porta' ? 0x8a6a4f : 0xe8e8e8, roughness: 0.6 });
-  const fx = 60, list = [];
-  if (a.tipo === 'porta') list.push(addCaixa(inner, { x0: fx, x1: a.L - fx, y0: 0, y1: a.A - fx, z0: 0, z1: 35 }, new THREE.MeshStandardMaterial({ color: 0xa98560, roughness: 0.55 })));
-  else list.push(addCaixa(inner, { x0: fx, x1: a.L - fx, y0: fx, y1: a.A - fx, z0: 0, z1: 8 }, new THREE.MeshStandardMaterial({ color: 0x9fc6e6, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.6 }), false));
-  [[0, fx, 0, a.A], [a.L - fx, a.L, 0, a.A], [0, a.L, a.A - fx, a.A]].concat(a.tipo === 'janela' ? [[0, a.L, 0, fx], [a.L / 2 - 15, a.L / 2 + 15, 0, a.A]] : [])
-    .forEach(([x0, x1, y0, y1]) => list.push(addCaixa(inner, { x0, x1, y0, y1, z0: 0, z1: 45 }, moldura)));
+  /* porta e janela do cômodo: brancas, com molduras brancas; abrem e fecham junto com "Abrir portas".
+     Porta: folha de abrir (dobradiça à esquerda) para dentro do cômodo, maçaneta prata; atrás dela, o vão escuro do corredor.
+     Janela: de correr, 2 folhas; a da direita corre por trás da esquerda; atrás, o céu claro. */
+  const branco = new THREE.MeshStandardMaterial({ color: 0xf6f5f2, roughness: 0.42, envMapIntensity: 0.5 });
+  const fx = a.tipo === 'porta' ? 60 : 50, list = [], add = (par, it, mt, sb = true) => { const ms = addCaixa(par, it, mt, sb); list.push(ms); return ms; };
+  const fundoVao = new THREE.MeshStandardMaterial({ color: a.tipo === 'porta' ? 0x6f6a63 : 0xcfe3f2, roughness: 0.95, envMapIntensity: a.tipo === 'porta' ? 0.2 : 0.8 });
+  add(inner, { x0: fx, x1: a.L - fx, y0: a.tipo === 'porta' ? 0 : fx, y1: a.A - fx, z0: 0.5, z1: 1 }, fundoVao, false); // o vão aberto (corredor / lado de fora)
+  // moldura (batente + alizar) em volta
+  [[0, fx, 0, a.A], [a.L - fx, a.L, 0, a.A], [0, a.L, a.A - fx, a.A]].concat(a.tipo === 'janela' ? [[0, a.L, 0, fx]] : [])
+    .forEach(([x0, x1, y0, y1]) => add(inner, { x0, x1, y0, y1, z0: 0, z1: 45 }, branco));
+  if (a.tipo === 'porta') {
+    const w = a.L - 2 * fx, h = a.A - fx - 8, t = 35, ag = new THREE.Group(); ag.position.set(fx, 0, t + 4); inner.add(ag);
+    animGs.push({ g: ag, ang: -1.45 }); // abre para dentro do cômodo
+    add(ag, { x0: 2, x1: w - 2, y0: 8, y1: h, z0: -t, z1: 0 }, branco);
+    const px = w - 75; // maçaneta de alavanca + espelho
+    add(ag, { x0: px - 22, x1: px + 22, y0: 960, y1: 1080, z0: 0, z1: 8 }, mat('pux'));
+    add(ag, { x0: px - 120, x1: px + 12, y0: 1032, y1: 1050, z0: 30, z1: 48 }, mat('pux'));
+    add(ag, { x0: px - 9, x1: px + 9, y0: 1032, y1: 1050, z0: 8, z1: 30 }, mat('pux'));
+  } else {
+    const vidro = new THREE.MeshStandardMaterial({ color: 0xbcd7ea, roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.35, envMapIntensity: 1.2 });
+    const xi0 = fx, xi1 = a.L - fx, yi0 = fx, yi1 = a.A - fx, meio = (xi0 + xi1) / 2, p = 40; // p: perfil da folha
+    const folha = (par, x0, x1, z0, z1) => {
+      [[x0, x0 + p, yi0, yi1], [x1 - p, x1, yi0, yi1], [x0, x1, yi0, yi0 + p], [x0, x1, yi1 - p, yi1]].forEach(([a0, a1, b0, b1]) => add(par, { x0: a0, x1: a1, y0: b0, y1: b1, z0, z1 }, branco));
+      add(par, { x0: x0 + p, x1: x1 - p, y0: yi0 + p, y1: yi1 - p, z0: (z0 + z1) / 2 - 2, z1: (z0 + z1) / 2 + 2 }, vidro, false);
+    };
+    folha(inner, xi0, meio + 20, 24, 40); // folha fixa da frente (esquerda)
+    const ag = new THREE.Group(); inner.add(ag); folha(ag, meio - 20, xi1, 6, 22); // folha de correr, por trás
+    animGs.push({ g: ag, dx: -(xi1 - meio - p), dz: 0 });
+  }
   list.forEach(m => { m.userData = { ab: a.id }; pickables.push(m); });
   if (!apresentando && sel && sel.t === 'ab' && sel.id === a.id) g.updateMatrixWorld(true), root.add(new THREE.Box3Helper(new THREE.Box3().setFromObject(inner), 0x2f7cff));
 }
@@ -976,7 +1078,8 @@ renderer.domElement.addEventListener('pointerdown', ev => {
   if (h && (h.object.userData.mod || h.object.userData.ab)) {
     orbit.enabled = false;
     const it = h.object.userData.mod ? proj.mods.find(m => m.id === h.object.userData.mod) : proj.abs.find(a => a.id === h.object.userData.ab);
-    arr.it = it; arr.off = sDe(it.parede, h.point) - it.s;
+    arr.it = it; arr.off = sDe(it.parede, h.point) - it.s; arr.offY = h.point.y - (it.y || 0);
+    if (!h.object.userData.mod && noChao(it)) { const f = pontoChao(); if (f) { arr.off = sDe(it.parede, f) - it.s; arr.offD = dDe(it.parede, f) - (it.d || 0); } }
     renderer.domElement.setPointerCapture(ev.pointerId);
   }
 });
@@ -985,6 +1088,7 @@ renderer.domElement.addEventListener('pointermove', ev => {
   if (!arr || !arr.it) { hoverInfo(ev); return; }
   if (!arr.mov && Math.hypot(ev.clientX - arr.x, ev.clientY - arr.y) < 5) return;
   arr.mov = true;
+  if (!proj.mods.includes(arr.it)) { moverAb(ev, arr.it); return; }
   const w = mira(ev, paredesMesh)[0]; if (!w) return;
   const par = w.object.userData.parede, it = arr.it;
   if (arr.it.A && proj.mods.includes(it)) { if (par === 'frente') return; encaixar(it, par, sDe(par, w.point) - (par === it.parede ? arr.off : it.L / 2)); }
@@ -1018,6 +1122,34 @@ function clicar(h, hs = [h]) {
   }
   tudo();
 }
+/* objetos do cômodo: os de parede (TV, ar, janela) andam na parede, para os lados e na altura;
+   os de chão (camas, cadeira) andam livres pelo piso e, levados até outra parede, passam para ela */
+const noChao = a => ehCama(a) || a.tipo === 'cadeira';
+const pisoPlano = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+function pontoChao() { const p = new THREE.Vector3(); return ray.ray.intersectPlane(pisoPlano, p) ? p : null; }
+function dDe(par, p) { const { W, D: Dp } = proj.amb; return par === 'fundo' ? p.z : par === 'esquerda' ? p.x : par === 'direita' ? W - p.x : Dp - p.z; }
+function moverAb(ev, it) {
+  const { W, D: Dp, H } = proj.amb, w = mira(ev, paredesMesh)[0], len = par => paredes()[par].len;
+  if (noChao(it)) {
+    const f = pontoChao(), c = caixaAb(it), fundoObj = c.z1 - c.z0, dentro = f && f.x > 0 && f.x < W && f.z > 0 && f.z < Dp;
+    if (w && (!dentro || w.distance < ray.ray.origin.distanceTo(f)) && w.object.userData.parede !== it.parede) { // levou até outra parede
+      const par = w.object.userData.parede; it.parede = par; it.d = 0; it.s = Math.round(clamp(sDe(par, w.point) - it.L / 2, 0, Math.max(0, len(par) - it.L)));
+      arr.off = it.L / 2; arr.offD = 0;
+    } else if (dentro) {
+      const par = it.parede, cruz = par === 'fundo' || par === 'frente' ? Dp : W;
+      it.s = Math.round(clamp(sDe(par, f) - arr.off, 0, Math.max(0, len(par) - it.L)));
+      it.d = Math.round(clamp(dDe(par, f) - (arr.offD || 0), 0, Math.max(0, cruz - fundoObj)));
+    } else return;
+    sel = { t: 'ab', id: it.id }; montar(); status(`${nomeAb(it)} · ${paredes()[it.parede].n}: ${mm(it.s)} mm do canto esquerdo, ${mm(it.d || 0)} mm da parede`); return;
+  }
+  if (!w) return;
+  const par = w.object.userData.parede, troca = par !== it.parede;
+  it.parede = par; it.s = Math.round(clamp(sDe(par, w.point) - (troca ? it.L / 2 : arr.off), 0, Math.max(0, len(par) - it.L)));
+  if (troca) { arr.off = sDe(par, w.point) - it.s; }
+  if (it.tipo !== 'porta') { const y = troca ? w.point.y - it.A / 2 : w.point.y - arr.offY; it.y = Math.round(clamp(y, 0, Math.max(0, H - it.A))); if (troca) arr.offY = w.point.y - it.y; }
+  sel = { t: 'ab', id: it.id }; montar();
+  status(`${nomeAb(it)} · ${paredes()[it.parede].n}: ${mm(it.s)} mm do canto esquerdo` + (it.tipo !== 'porta' ? `, ${mm(it.y)} mm do chão` : ''));
+}
 function moverCopia(ev) {
   const c = arr.copia;
   if (!arr.mov && Math.hypot(ev.clientX - arr.x, ev.clientY - arr.y) < 5) return;
@@ -1037,7 +1169,7 @@ function hoverInfo(ev) {
   const hr = mira(ev, pickables).find(x => !x.object.userData.pick);
   if (hr && sel && sel.t === 'mod' && sel.peca != null && hr.object.userData.mod === sel.id && hr.object.userData.i === sel.peca) t = 'Arraste esta peça para colocar uma cópia';
   else if (h && h.object.userData.mod) { const m = proj.mods.find(x => x.id === h.object.userData.mod); t = `${m.nome} · ${mm(m.L)} × ${mm(m.A)} × ${mm(m.P)} · arraste para mover, clique para editar`; }
-  else if (h && h.object.userData.ab) t = 'Arraste para mover na parede';
+  else if (h && h.object.userData.ab) { const a = proj.abs.find(x => x.id === h.object.userData.ab); t = !a ? '' : a.tipo === 'porta' ? 'Arraste para mover na parede' : noChao(a) ? 'Arraste para mover pelo piso (leve até outra parede para trocar)' : 'Arraste para mover na parede: para os lados e na altura'; }
   if (t !== hoverT) { hoverT = t; status(); }
 }
 
@@ -1094,7 +1226,7 @@ vw.addEventListener('dragover', ev => {
     const g = grupoParede(par), inner = new THREE.Group(); inner.position.set(it.s, it.y, 0); g.add(inner);
     if (it.tipo === 'cantoL') { const d = it.canto === 'direita', P = it.P + 20;
       [[0, it.L, 0, P], [d ? it.L - P : 0, d ? it.L : P, P, it.Lb]].forEach(([x0, x1, z0, z1]) => addCaixa(inner, { x0, x1, y0: 0, y1: it.A, z0, z1 }, matGhost, false)); }
-    else addCaixa(inner, { x0: 0, x1: it.L, y0: 0, y1: it.A, z0: 0, z1: tipo === 'mod' ? it.P : 40 }, matGhost, false);
+    else addCaixa(inner, tipo === 'mod' ? { x0: 0, x1: it.L, y0: 0, y1: it.A, z0: 0, z1: it.P } : caixaAb(it), matGhost, false);
     ghost = g; root.add(g);
     status(`${paredes()[par].n} · ${mm(it.s)} mm do canto esquerdo`);
   } else {
@@ -1118,7 +1250,16 @@ vw.addEventListener('drop', ev => {
 });
 document.addEventListener('dragend', () => { arrastoCat = null; limparGhost(); status(); });
 
-function criarAb(k) { return k === 'porta' ? { id: uid(), tipo: 'porta', parede: 'frente', s: 300, y: 0, L: 800, A: 2100 } : { id: uid(), tipo: 'janela', parede: 'fundo', s: 900, y: 1100, L: 1200, A: 1000 }; }
+function criarAb(k) {
+  const b = { id: uid(), tipo: k, parede: 'fundo', s: 900, y: 0 };
+  if (k === 'porta') return { ...b, parede: 'frente', s: 300, L: 800, A: 2100 };
+  if (k === 'janela') return { ...b, y: 1100, L: 1200, A: 1000 };
+  if (k === 'cama2') return { ...b, L: 1380, P: 1880, A: 600, cab: 1100, d: 0 };
+  if (k === 'cama1') return { ...b, L: 880, P: 1880, A: 550, cab: 1000, d: 0 };
+  if (k === 'tv') return { ...b, y: 1000, L: 1230, A: 710, P: 60, d: 0 };
+  if (k === 'ar') return { ...b, y: Math.max(0, proj.amb.H - 290 - 200), L: 800, A: 290, P: 200, d: 0 };
+  return { ...b, L: 620, P: 620, A: 1000, d: 500 }; // cadeira
+}
 
 /* ---------- aplicar internos e frentes num vão ---------- */
 /* padrão de closet: prateleira com a face de baixo a 1.800 do piso e o tubo do cabideiro 70 abaixo dela (1.730).
@@ -1227,7 +1368,12 @@ const ICON = {
   divH: '<rect x="10" y="10" width="60" height="76"/><path d="M10 48h60"/>', limpar: '<rect x="10" y="10" width="60" height="76"/><path d="M24 34l32 28M56 34L24 62"/>',
   par: '<rect x="10" y="10" width="29" height="76"/><rect x="41" y="10" width="29" height="76"/><path d="M33 42v14M47 42v14"/>', portaE: '<rect x="14" y="10" width="52" height="76"/><path d="M58 42v14"/><circle cx="20" cy="22" r="2"/><circle cx="20" cy="74" r="2"/>',
   portaD: '<rect x="14" y="10" width="52" height="76"/><path d="M22 42v14"/><circle cx="60" cy="22" r="2"/><circle cx="60" cy="74" r="2"/>', nada: '<rect x="10" y="10" width="60" height="76" stroke-dasharray="5 4"/>',
-  porta: '<rect x="22" y="8" width="36" height="80"/><circle cx="50" cy="50" r="2.5"/>', janela: '<rect x="10" y="22" width="60" height="44"/><path d="M40 22v44"/>'
+  porta: '<rect x="22" y="8" width="36" height="80"/><circle cx="50" cy="50" r="2.5"/>', janela: '<rect x="10" y="22" width="60" height="44"/><path d="M40 22v44"/>',
+  cama2: '<rect x="8" y="30" width="64" height="12" rx="3"/><rect x="8" y="42" width="64" height="44" rx="4"/><rect x="14" y="48" width="22" height="10" rx="4"/><rect x="44" y="48" width="22" height="10" rx="4"/><path d="M8 64h64"/>',
+  cama1: '<rect x="20" y="30" width="40" height="12" rx="3"/><rect x="20" y="42" width="40" height="44" rx="4"/><rect x="28" y="48" width="24" height="10" rx="4"/><path d="M20 64h40"/>',
+  tv: '<rect x="6" y="26" width="68" height="40" rx="2"/><path d="M28 74h24M40 66v8"/>',
+  ar: '<rect x="8" y="34" width="64" height="22" rx="8"/><path d="M16 50h48M24 64l-4 8M40 64v8M56 64l4 8"/>',
+  cadeira: '<rect x="26" y="12" width="28" height="32" rx="6"/><rect x="20" y="50" width="40" height="10" rx="4"/><path d="M40 44v6M40 60v16M24 84l16-8 16 8"/>'
 };
 const icone = k => `<svg viewBox="0 0 80 96" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round">${ICON[k]}</svg>`;
 
@@ -1251,7 +1397,7 @@ function catalogo() {
       `<div class="f"><label for="aPar">Cor das paredes</label><select id="aPar" data-ambc="parede">${Object.entries(TINTAS).map(([k, [n]]) => `<option value="${k}"${(proj.amb.parede || 'gelo') === k ? ' selected' : ''}>${n}</option>`).join('')}</select></div>` +
       `<div class="f"><label for="aPiso">Piso</label><select id="aPiso" data-ambc="piso">${Object.entries(PISOS).map(([k, n]) => `<option value="${k}"${(proj.amb.piso || 'vinilico') === k ? ' selected' : ''}>${n}</option>`).join('')}</select></div>`;
     h += '<h3>Padrões da marcenaria</h3>' + `<div class="f"><label for="pMdf">MDF do projeto (todas as peças)</label><select id="pMdf" data-mdf="1">${Object.entries(CORES).map(([k, c]) => `<option value="${k}"${(proj.pad.cor || 'branco') === k ? ' selected' : ''}>${c.n}</option>`).join('')}</select></div>` + [['rod', 'Rodapé'], ['folga', 'Folga até o teto'], ['esp', 'Espessura da chapa']].map(([k, n]) => `<div class="f"><label for="p${k}">${n}</label><input id="p${k}" type="number" data-pad="${k}" value="${proj.pad[k]}"></div>`).join('');
-    h += '<p class="dica">Os padrões valem para os próximos módulos colocados.</p><h3>Portas e janelas</h3><div class="grade">' +
+    h += '<p class="dica">Os padrões valem para os próximos módulos colocados.</p><h3>Portas, janelas e objetos</h3><p class="dica">Arraste para uma parede. As medidas podem ser mudadas depois de colocar.</p><div class="grade">' +
       ABS.map(i => `<div class="it" draggable="true" tabindex="0" data-tipo="amb" data-k="${i.k}">${icone(i.k)}<span>${i.n}</span><small>${i.s}</small></div>`).join('') + '</div>';
   }
   $('cat').innerHTML = h;
@@ -1296,9 +1442,17 @@ function painel() {
   }
   if (sel.t === 'ab') {
     const a = achar(sel);
-    P.innerHTML = `<div class="sec"><h2>${a.tipo === 'porta' ? 'Porta' : 'Janela'}</h2>` + opcoes('ab_parede', 'Parede', a.parede, Object.entries(paredes()).map(([k, p]) => [k, p.n])) +
-      campo('ab_L', 'Largura', a.L) + campo('ab_A', 'Altura', a.A) + campo('ab_y', 'Altura do chão', a.y) + campo('ab_s', 'Distância do canto esquerdo', a.s) +
-      `<div class="bts"><button class="tb del" id="bDel">Excluir</button></div></div>`;
+    const parede = opcoes('ab_parede', 'Parede', a.parede, Object.entries(paredes()).map(([k, p]) => [k, p.n])), fim = `<div class="bts"><button class="tb del" id="bDel">Excluir</button></div></div>`;
+    if (!OBJ[a.tipo]) { P.innerHTML = `<div class="sec"><h2>${nomeAb(a)}</h2>` + parede + campo('ab_L', 'Largura', a.L) + campo('ab_A', 'Altura', a.A) + campo('ab_y', 'Altura do chão', a.y) + campo('ab_s', 'Distância do canto esquerdo', a.s) + fim; return; }
+    let h = `<div class="sec"><h2>${nomeAb(a)}</h2>` + parede;
+    if (ehCama(a)) {
+      const tams = TAM_CAMA[a.tipo], at = tams.find(t => t[2] === a.L && t[3] === a.P);
+      h += `<p class="sub">Medidas do colchão. A cabeceira fica encostada na parede.</p>` + opcoes('ab_tam', 'Tamanho', at ? at[0] : 'pers', tams.map(t => [t[0], t[1]]).concat([['pers', 'Personalizado']])) +
+        campo('ab_L', 'Largura do colchão', a.L) + campo('ab_P', 'Comprimento do colchão', a.P) + campo('ab_A', 'Altura até o topo do colchão', a.A) + campo('ab_cab', 'Altura da cabeceira', a.cab) +
+        campo('ab_d', 'Distância da parede', a.d || 0);
+    } else if (a.tipo === 'cadeira') h += campo('ab_L', 'Largura', a.L) + campo('ab_P', 'Profundidade', a.P) + campo('ab_A', 'Altura', a.A) + campo('ab_d', 'Distância da parede', a.d || 0);
+    else h += campo('ab_L', 'Largura', a.L) + campo('ab_A', 'Altura', a.A) + campo('ab_P', 'Profundidade', a.P) + campo('ab_y', 'Altura do chão', a.y) + campo('ab_d', 'Distância da parede', a.d || 0);
+    P.innerHTML = h + campo('ab_s', 'Distância do canto esquerdo', a.s) + fim;
     return;
   }
   const m = achar(sel), hp = painelPeca(m);
@@ -1398,7 +1552,9 @@ $('props').addEventListener('change', ev => {
   const el = ev.target, id = el.id, it = sel && achar(sel); if (!it) return;
   if (sel.t === 'ab') {
     const k = id.slice(3);
-    if (k === 'parede') it.parede = el.value; else it[k] = Math.max(0, num(el.value, it[k]));
+    if (k === 'parede') it.parede = el.value;
+    else if (k === 'tam') { const t = (TAM_CAMA[it.tipo] || []).find(t => t[0] === el.value); if (!t) return; it.L = t[2]; it.P = t[3]; }
+    else it[k] = Math.max(0, num(el.value, it[k]));
     it.s = clamp(it.s, 0, Math.max(0, paredes()[it.parede].len - it.L)); commit(); return;
   }
   const m = it;
@@ -1484,6 +1640,7 @@ function excluir() {
    do engrossado (30 mm na chapa de 15) nas bordas que aparecem, cobrindo a junção da chapa com o engrosso.
    Laterais: borda da frente (e a de baixo quando o móvel é suspenso sem base). Topo e base: borda da frente. */
 function fitaDe(m, i, tp) {
+  if (i.fita != null) return Math.round(i.fita); // peças que já dizem quanto de fita levam (mesa)
   if (!/^Tamponado/.test(i.nome)) return 0;
   const dx = i.x1 - i.x0, dy = i.y1 - i.y0, dz = i.z1 - i.z0, L = m.tipo === 'cantoL';
   if (dy <= dx && dy <= dz) {
@@ -1502,7 +1659,7 @@ function pecasDe() {
     const cor = (CORES[corDe(m, i)] || CORES.branco).n;
     const matN = i.k === 'fd' ? (i.nome === 'Fundo da gaveta' ? 'Fundo 3 mm' : 'Fundo 6 mm') : `MDF ${d[2]} · ${cor}`;
     const fita = fitaDe(m, i, tp);
-    out.push({ mod: m.nome, nome: i.nome, c: d[0], l: d[1], e: d[2], mat: matN, fita, fitaL: fita ? 2 * m.esp : 0, fitaCor: cor });
+    out.push({ mod: m.nome, nome: i.nome, c: d[0], l: d[1], e: d[2], mat: matN, fita, fitaL: fita ? (i.fitaL || 2 * m.esp) : 0, fitaCor: cor });
   }); });
   return out;
 }
@@ -1741,7 +1898,7 @@ function desenhoFrente(par) {
   its.sort((a, b) => a.b.z1 - b.b.z1 || a.b.z0 - b.b.z0);
   const Y = y => H - y, cot = svgCotas(fs);
   let g = `<rect x="0" y="0" width="${len}" height="${H}" fill="#f7f6f3"/>`;
-  proj.abs.filter(a => a.parede === par).forEach(a => { g += `<rect x="${a.s}" y="${Y(a.y + a.A)}" width="${a.L}" height="${a.A}" class="ab"/><text x="${a.s + a.L / 2}" y="${Y(a.y + a.A / 2)}" font-size="${fs * 0.85}" text-anchor="middle" fill="#3a6ea5">${a.tipo === 'porta' ? 'Porta' : 'Janela'} ${nInt(a.L)} × ${nInt(a.A)}</text>`; });
+  proj.abs.filter(a => a.parede === par).forEach(a => { const hA = caixaAb(a).y1, obj = !!OBJ[a.tipo]; g += `<rect x="${a.s}" y="${Y(a.y + hA)}" width="${a.L}" height="${hA}" class="ab"${obj ? ' stroke-dasharray="40 25" fill="none"' : ''}/><text x="${a.s + a.L / 2}" y="${Y(a.y + hA / 2)}" font-size="${fs * 0.85}" text-anchor="middle" fill="#3a6ea5">${nomeAb(a)} ${nInt(a.L)} × ${nInt(obj && ehCama(a) ? a.P : a.A)}</text>`; });
   its.forEach(({ b, m, i }) => {
     g += `<rect x="${b.x0}" y="${Y(b.y1)}" width="${Math.max(1, b.x1 - b.x0)}" height="${Math.max(1, b.y1 - b.y0)}" fill="${corItem(m, i)}" class="it"/>`;
     if (i.an && i.an.tipo === 'porta' && i.k === 'fr' && b.z1 - b.z0 < 40) { // símbolo de abertura: o bico aponta para o lado da dobradiça
@@ -1773,6 +1930,11 @@ function desenhoPlanta() {
   let g = `<path d="M${-ep} ${-ep}H${W + ep}V${Dp + ep}H${-ep}Z M0 0V${Dp}H${W}V0Z" fill="#6b6f75" fill-rule="evenodd"/><rect x="0" y="0" width="${W}" height="${Dp}" fill="#faf9f6" class="ln"/>`;
   // portas e janelas nas paredes
   proj.abs.forEach(a => {
+    if (OBJ[a.tipo]) { // objetos: contorno no piso (tracejado se fica no alto) e nome
+      const c = caixaAb(a), pts = [ptMundo(a.parede, a.s, c.z0), ptMundo(a.parede, a.s + a.L, c.z1)], x0 = Math.min(pts[0][0], pts[1][0]), x1 = Math.max(pts[0][0], pts[1][0]), z0 = Math.min(pts[0][1], pts[1][1]), z1 = Math.max(pts[0][1], pts[1][1]);
+      g += `<rect x="${x0}" y="${z0}" width="${x1 - x0}" height="${z1 - z0}" fill="#eef2f6" class="ln"${a.y > 1 ? ' stroke-dasharray="40 25"' : ''}/><text x="${(x0 + x1) / 2}" y="${(z0 + z1) / 2 + fs * 0.3}" font-size="${fs * 0.75}" text-anchor="middle" fill="#3a6ea5">${nomeAb(a)}</text>`;
+      return;
+    }
     const p = paredes()[a.parede], A = ptMundo(a.parede, a.s, 0), B = ptMundo(a.parede, a.s + a.L, 0), C = ptMundo(a.parede, a.s, -ep), D2 = ptMundo(a.parede, a.s + a.L, -ep);
     const xs = [A[0], B[0], C[0], D2[0]], zs = [A[1], B[1], C[1], D2[1]], x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
     g += `<rect x="${x0}" y="${z0}" width="${x1 - x0}" height="${z1 - z0}" fill="#fff" class="ln"/>`;
