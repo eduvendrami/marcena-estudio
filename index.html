@@ -222,6 +222,8 @@ const MODS = [
     f: () => ({ L: 900, A: 700, P: 580, y: Ht() - 700, rod: 0, vao: V('prat', 1, 'par') }) },
   { g: 'Dormitório', k: 'criado', n: 'Mesa de cabeceira', s: '2 gavetas',
     f: () => ({ L: 450, A: 500, P: 400, y: 0, rod: 50, vao: V('gav', 2) }) },
+  { g: 'Escritório', k: 'mesa', n: 'Mesa / escrivaninha', s: 'tampo, pé, gaveteiro e painel',
+    f: () => ({ tipo: 'mesa', L: 1400, A: 750, P: 600, y: 0, rod: 50, gav: { lado: 'D', w: 400, n: 4 }, pe: { E: 'painel', D: 'painel' }, painel: 600, eng: true }) },
   { g: 'Cozinha', k: 'bal_portas', n: 'Balcão 2 portas', s: 'suspenso · 1 prateleira',
     f: () => ({ L: 800, A: 670, P: 540, y: 150, rod: 0, vao: V('prat', 1, 'par') }) },
   { g: 'Cozinha', k: 'bal_gav', n: 'Balcão gaveteiro', s: '4 gavetas',
@@ -297,14 +299,14 @@ function tamps(m) {
    empate → o canto em L, depois o da esquerda. A lateral cobre a altura das caixas dos dois. Devolve null se não há emenda. */
 function faixaCx(m) { const tp = tamps(m), tt = 2 * m.esp; return [m.y + (tp.B !== 'sem' ? tt : (m.rod || 0)), m.y + m.A - (tp.T !== 'sem' ? tt : 0)]; }
 function juncao(m, k) {
-  if (!proj.mods.includes(m) || tamps(m)[k] !== 'sem') return null;
+  if (!proj.mods.includes(m) || m.tipo === 'mesa' || tamps(m)[k] !== 'sem') return null;
   const pw = paredes(); let par, pos;
   if (m.tipo === 'cantoL') { const dir = m.canto === 'direita', lat = dir ? 'direita' : 'esquerda';
     if (k === 'E') { par = 'fundo'; pos = dir ? m.s : m.s + m.L; } else { par = lat; pos = dir ? m.Lb : pw[lat].len - m.Lb; } }
   else { par = m.parede; pos = k === 'E' ? m.s : m.s + m.L; }
   const grupo = [];
   ocupados(par, m).forEach(([a, b, o, mesma]) => {
-    if (!mesma || (Math.abs(a - pos) >= 1 && Math.abs(b - pos) >= 1) || Math.abs(o.P - m.P) >= 1 || o.esp !== m.esp) return;
+    if (!mesma || o.tipo === 'mesa' || (Math.abs(a - pos) >= 1 && Math.abs(b - pos) >= 1) || Math.abs(o.P - m.P) >= 1 || o.esp !== m.esp) return;
     const lado = o.tipo === 'cantoL' ? (par === 'fundo' ? 'E' : 'D') : (Math.abs(o.s - pos) < 1 ? 'E' : 'D');
     if (tamps(o)[lado] === 'sem') grupo.push([o, lado]);
   });
@@ -466,8 +468,55 @@ function caixasL(m) {
   BND.set(nA, bA); BND.set(nB, bB);
   return out;
 }
+/* ---------- Mesa / escrivaninha ----------
+   Tampo (engrossado: chapa + tiras de engrosso por baixo nas 4 bordas) na altura A (face de cima, do chão).
+   Embaixo, em cada ponta: o gaveteiro (gav.lado) ou um pé de painel (pe[lado] = 'painel') ou nada ('sem', ponta presa na parede/móvel
+   por um sarrafo). Travessa atrás, sob o tampo, entre os apoios. Painel opcional na parede, acima do tampo (painel = altura, 0 = sem).
+   Gaveteiro: caixa até o chão (laterais, base sobre rodapé recuado, tampo, fundo) com gavetas de frente aparente. */
+function caixasMesa(m) {
+  const e = m.esp, L = m.L, A = m.A, P = m.P, out = [], r = m.rod || 0;
+  const B = (k, nome, x0, x1, y0, y1, z0, z1, x = {}) => out.push({ k, nome, x0, x1, y0, y1, z0, z1, ...x });
+  const tt = m.eng !== false ? 2 * e : e, yT = A - tt; // yT: face de baixo do tampo
+  B('fr', 'Tampo da mesa', 0, L, A - e, A, 0, P, { peca: 1 });
+  if (m.eng !== false) { const f = 100;
+    B('fr', 'Engrosso do tampo', 0, L, yT, A - e, P - f, P, { peca: 1 }); B('fr', 'Engrosso do tampo', 0, L, yT, A - e, 0, f, { peca: 1 });
+    B('fr', 'Engrosso do tampo', 0, f, yT, A - e, f, P - f, { peca: 1 }); B('fr', 'Engrosso do tampo', L - f, L, yT, A - e, f, P - f, { peca: 1 }); }
+  const g = m.gav && m.gav.lado ? m.gav : null, gw = g ? clamp(g.w || 400, 250, L - 300) : 0;
+  const gx0 = g ? (g.lado === 'E' ? 0 : L - gw) : 0, gx1 = gx0 + gw;
+  // apoios das pontas sem gaveteiro
+  let a0 = 0, a1 = L; // vão livre embaixo do tampo (para a travessa)
+  ['E', 'D'].forEach(k => {
+    if (g && g.lado === k) { if (k === 'E') a0 = gx1; else a1 = gx0; return; }
+    const md = (m.pe || {})[k] || 'painel';
+    if (md === 'painel') { const x = k === 'E' ? 0 : L - e; B('fr', 'Pé da mesa', x, x + e, 0, yT, 0, P, { peca: 1 }); if (k === 'E') a0 = e; else a1 = L - e; }
+    else { const x = k === 'E' ? 0 : L - e; B('cx', 'Sarrafo de apoio (na parede)', x, x + e, yT - 50, yT, 20, P - 40, { peca: 1 }); if (k === 'E') a0 = e; else a1 = L - e; }
+  });
+  if (a1 - a0 > 100) B('cx', 'Travessa de trás', a0, a1, yT - 150, yT, 20, 20 + e, { peca: 1 });
+  if (g) {
+    const n = clamp(Math.round(g.n || 4), 1, 8), yb = r, top = yT;
+    B('cx', 'Lateral do gaveteiro', gx0, gx0 + e, 0, top, 0, P, { peca: 1 }); B('cx', 'Lateral do gaveteiro', gx1 - e, gx1, 0, top, 0, P, { peca: 1 });
+    B('cx', 'Base do gaveteiro', gx0 + e, gx1 - e, yb, yb + e, 0, P, { peca: 1 }); B('cx', 'Tampo do gaveteiro', gx0 + e, gx1 - e, top - e, top, 0, P, { peca: 1 });
+    B('fd', 'Fundo do gaveteiro', gx0 + e, gx1 - e, yb + e, top - e, 8, 14, { peca: 1 });
+    if (r > 0) B('fr', 'Rodapé', gx0 + e, gx1 - e, 0, r, P - 65, P - 50, { peca: 1 });
+    const x0 = gx0 + e, x1 = gx1 - e, y0 = yb + e, y1 = top - e, hh = (y1 - y0) / n;
+    for (let i = 0; i < n; i++) {
+      const s0 = y0 + i * hh, an = { tipo: 'gav' };
+      const fy0 = i === 0 ? yb + 1.5 : s0 + 1.5, fy1 = (i === n - 1 ? top - 1.5 : s0 + hh - 1.5) - VAO_GAV;
+      B('fr', 'Frente de gaveta', gx0 + 1.5, gx1 - 1.5, fy0, fy1, P, P + e, { peca: 1, an });
+      const bh = Math.max(60, hh - 60);
+      B('cx', 'Lateral da gaveta', x0 + 13, x0 + 28, s0 + 20, s0 + 20 + bh, 40, P, { peca: 1, an });
+      B('cx', 'Lateral da gaveta', x1 - 28, x1 - 13, s0 + 20, s0 + 20 + bh, 40, P, { peca: 1, an });
+      B('cx', 'Traseira da gaveta', x0 + 28, x1 - 28, s0 + 20, s0 + 20 + bh, 40, 55, { peca: 1, an });
+      B('fd', 'Fundo da gaveta', x0 + 28, x1 - 28, s0 + 14, s0 + 20, 40, P, { peca: 1, an });
+    }
+  }
+  if ((m.painel || 0) > 0) B('fr', 'Painel de parede', 0, L, A, A + m.painel, 0, e, { peca: 1 });
+  extrasDe(m, B);
+  return out;
+}
 function caixas(m) {
   if (m.tipo === 'cantoL') return caixasL(m);
+  if (m.tipo === 'mesa') return caixasMesa(m);
   const e = m.esp, L = m.L, A = m.A, P = m.P, r = m.rod || 0, out = [];
   const ZF = 14; // face da frente do fundo (6 mm a 8 mm da traseira): os internos param aqui e o fundo fica inteiro
   const B = (k, nome, x0, x1, y0, y1, z0, z1, x = {}) => out.push({ k, nome, x0, x1, y0, y1, z0, z1, ...x });
@@ -1105,6 +1154,7 @@ function closet(m, v, b, acima) {
 }
 function aplicar(tipo, k, modId, nodeId) {
   const m = proj.mods.find(x => x.id === modId); if (!m) return;
+  if (m.tipo === 'mesa') { status('Na mesa, o gaveteiro, o pé e o painel se escolhem no painel ao lado (clique na mesa).', true); sel = { t: 'mod', id: m.id, vao: null }; tudo(); return; }
   if (m.tipo === 'cantoL') {
     const perna = String(nodeId).endsWith(':LB') ? 'B' : 'A';
     if (tipo === 'fr') m['fr' + perna] = k;
@@ -1188,7 +1238,7 @@ function catalogo() {
   if (aba === 'mod') {
     h += '<p class="dica">Arraste um módulo para uma parede. Ele encaixa sozinho no canto ou ao lado de outro móvel. Clique para pôr ao lado do selecionado.</p>';
     if (meus.length) h += '<h3>Meus módulos</h3><div class="grade">' + meus.map(u => `<div class="it" draggable="true" tabindex="0" data-tipo="mod" data-k="${u.k}" style="position:relative">${thumb(criarMod(u.k))}<span>${esc(u.n)}</span><small>${mm(u.m.L)} × ${mm(u.m.A)} × ${mm(u.m.P)}</small><button class="xm" data-del="${u.k}" title="Tirar do catálogo" aria-label="Tirar ${esc(u.n)} do catálogo">×</button></div>`).join('') + '</div>';
-    ['Dormitório', 'Cozinha'].forEach(gr => {
+    ['Dormitório', 'Escritório', 'Cozinha'].forEach(gr => {
       h += `<h3>${gr}</h3><div class="grade">` + MODS.filter(m => m.g === gr).map(m => `<div class="it" draggable="true" tabindex="0" data-tipo="mod" data-k="${m.k}">${thumb(criarMod(m.k))}<span>${m.n}</span><small>${m.s}</small></div>`).join('') + '</div>';
     });
   } else if (aba === 'int' || aba === 'fr') {
@@ -1253,6 +1303,7 @@ function painel() {
   }
   const m = achar(sel), hp = painelPeca(m);
   if (m.tipo === 'cantoL') { P.innerHTML = hp + painelL(m); return; }
+  if (m.tipo === 'mesa') { P.innerHTML = hp + painelMesa(m); return; }
   const mapa = nos(m.vao), ent = sel.vao && mapa.get(sel.vao);
   let h = `<div class="sec"><h2>${esc(m.nome)}</h2><p class="sub">${paredes()[m.parede].n}</p>
     <div class="f"><label for="m_nome">Nome</label><input id="m_nome" type="text" value="${esc(m.nome)}" style="text-align:left"></div>` +
@@ -1301,6 +1352,24 @@ function painelPeca(m) {
   h += `<div class="bts"><button class="tb" id="bPecaOk">Voltar ao móvel</button>${r.extra ? '<button class="tb del" id="bPecaDel">Excluir cópia</button>' : ''}</div></div>`;
   return h;
 }
+function painelMesa(m) {
+  const g = m.gav && m.gav.lado ? m.gav : null, pe = m.pe || {};
+  const ladoPe = k => !(g && g.lado === k) ? opcoes('M_pe' + k, `Ponta ${k === 'E' ? 'esquerda' : 'direita'}`, pe[k] || 'painel', [['painel', 'Pé de painel'], ['sem', 'Sem pé (sarrafo na parede/móvel)']]) : '';
+  return `<div class="sec"><h2>${esc(m.nome)}</h2><p class="sub">${paredes()[m.parede].n}</p>
+    <div class="f"><label for="m_nome">Nome</label><input id="m_nome" type="text" value="${esc(m.nome)}" style="text-align:left"></div>` +
+    campo('m_L', 'Largura', m.L, 'step="10"') + campo('m_A', 'Altura do tampo (do chão)', m.A, 'step="10"') + campo('m_P', 'Profundidade', m.P, 'step="10"') +
+    campo('m_s', 'Distância do canto esquerdo', m.s, 'step="10"') +
+    opcoes('m_parede', 'Parede', m.parede, ['fundo', 'esquerda', 'direita'].map(k => [k, paredes()[k].n])) +
+    opcoes('M_eng', 'Tampo', m.eng !== false ? '1' : '0', [['1', `Engrossado (${2 * m.esp} mm)`], ['0', `Simples (${m.esp} mm)`]]) +
+    opcoes('m_corFr', 'Cor do tampo, pé, painel e frentes', m.corFr, Object.entries(CORES).map(([k, c]) => [k, c.n])) +
+    opcoes('m_corCx', 'Cor da caixa do gaveteiro', m.corCx, Object.entries(CORES).map(([k, c]) => [k, c.n])) +
+    `<div class="bts"><button class="tb" id="bDup">Duplicar ao lado</button><button class="tb" id="bMeu">Salvar como meu módulo</button><button class="tb del" id="bDel">Excluir</button></div></div>` +
+    '<div class="sec"><h2>Embaixo do tampo</h2>' +
+    opcoes('M_gl', 'Gaveteiro', g ? g.lado : '', [['', 'Sem gaveteiro'], ['E', 'Na ponta esquerda'], ['D', 'Na ponta direita']]) +
+    (g ? campo('M_gw', 'Largura do gaveteiro', g.w || 400, 'step="10"') + campo('M_gn', 'Quantas gavetas', g.n || 4, 'min="1" max="8"') + campo('m_rod', 'Rodapé do gaveteiro', m.rod || 0) : '') +
+    ladoPe('E') + ladoPe('D') + '</div>' +
+    '<div class="sec"><h2>Painel na parede</h2><p class="sub">Painel atrás da mesa, apoiado no tampo.</p>' + campo('M_pa', 'Altura do painel (0 = sem)', m.painel || 0, 'step="10"') + '</div>';
+}
 function painelL(m) {
   const tp = tamps(m), nmA = Object.fromEntries(TP), ct = m.ct || { t: 'vazio', n: 0 };
   const lat = m.canto === 'direita' ? 'direita' : 'esquerda';
@@ -1348,6 +1417,12 @@ $('props').addEventListener('change', ev => {
   else if (id === 'm_corFr' || id === 'm_corCx') m[id.slice(2)] = el.value;
   else if (id.startsWith('t_')) { m.tamp = { ...(m.tamp || {}), [id.slice(2)]: el.value }; }
   else if (id === 'L_canto') encaixar(m, el.value, 0);
+  else if (id === 'M_eng') m.eng = el.value === '1';
+  else if (id === 'M_gl') m.gav = el.value ? { lado: el.value, w: (m.gav && m.gav.w) || 400, n: (m.gav && m.gav.n) || 4 } : null;
+  else if (id === 'M_gw' && m.gav) m.gav.w = clamp(num(el.value, 400), 250, Math.max(250, m.L - 300));
+  else if (id === 'M_gn' && m.gav) m.gav.n = clamp(Math.round(num(el.value, 4)), 1, 8);
+  else if (id === 'M_peE' || id === 'M_peD') m.pe = { ...(m.pe || {}), [id.slice(4)]: el.value };
+  else if (id === 'M_pa') m.painel = clamp(num(el.value, 0), 0, 1500);
   else if (id === 'L_t') m.ct = { t: el.value, n: el.value === 'prat' ? 4 : 0 };
   else if (id === 'L_n') { const b = BND.get(m.id + ':Lprat'), n = clamp(Math.round(num(el.value, 4)), 1, 8); if (b && m.ct.t === 'prat') novoN(m.ct, n, m.y + b.y0, m.y + b.y1, m.esp); else m.ct = { t: 'prat', n }; }
   else if (id === 'L_frA' || id === 'L_frB') m[id.slice(2)] = el.value;
